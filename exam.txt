@@ -1,0 +1,232 @@
+======================================================================
+БЛОК 1. ГОТОВЫЙ ПРОМПТ ДЛЯ НЕЙРОСЕТИ (ЕСЛИ ОТКРЫТ БРАУЗЕР НА ЭКЗАМЕНЕ)
+======================================================================
+Ты эксперт по PostgreSQL и разработке API.
+Ниже дана структура таблиц моей базы данных и два задания.
+Напиши чистый, готовый к запуску код без лишних объяснений.
+Учти: имена таблиц и колонок с заглавными буквами или кириллицей в PostgreSQL бери в двойные кавычки.
+
+[СЮДА ВСТАВИТЬ CREATE SCRIPT ИЗ PGADMIN И ТЕКСТ ЗАДАНИЯ]
+
+
+======================================================================
+БЛОК 2. ЗАДАНИЕ 3 — SQL-ЗАПРОС РАСЧЁТА СТОИМОСТИ (POSTGRESQL)
+======================================================================
+-- ВАЖНО: Замени названия таблиц и колонок в блоках mat_costs, op_costs и основном SELECT на свои из БД!
+-- Материалы и операции агрегируются отдельно в CTE (WITH), чтобы строки не размножались.
+
+WITH mat_costs AS (
+    -- 1. Затраты материалов на 1 единицу изделия
+    SELECT 
+        pm.product_id,
+        SUM(pm.norm_qty * m.price) AS mat_unit_cost
+    FROM product_materials pm
+    JOIN materials m ON pm.material_id = m.id
+    GROUP BY pm.product_id
+),
+op_costs AS (
+    -- 2. Затраты операций на 1 единицу изделия
+    SELECT 
+        po.product_id,
+        SUM(po.norm_time * o.rate) AS op_unit_cost
+    FROM product_operations po
+    JOIN operations o ON po.operation_id = o.id
+    GROUP BY po.product_id
+)
+-- 3. Итоговый отчёт по заказам
+SELECT 
+    ord.order_number AS "Номер заказа",
+    ord.order_date AS "Дата",
+    c.name AS "Заказчик",
+    ROUND(SUM(oi.quantity * oi.price)::numeric, 2) AS "Сумма продажи",
+    ROUND(SUM(
+        oi.quantity * (COALESCE(mc.mat_unit_cost, 0) + COALESCE(oc.op_unit_cost, 0))
+    )::numeric, 2) AS "Производственная стоимость"
+FROM orders ord
+JOIN customers c ON ord.customer_id = c.id
+JOIN order_items oi ON ord.id = oi.order_id
+LEFT JOIN mat_costs mc ON oi.product_id = mc.product_id
+LEFT JOIN op_costs oc ON oi.product_id = oc.product_id
+GROUP BY ord.id, ord.order_number, ord.order_date, c.name
+ORDER BY ord.order_number;
+
+
+======================================================================
+БЛОК 3. ЗАДАНИЕ 5 — SQL ДЛЯ ЭНДПОИНТА GET /api/products
+======================================================================
+-- Внимание: используется длинное тире ' — ' (скопировано из условия)
+SELECT 
+    code,
+    code || ' — ' || name AS display_name,
+    price::float AS price
+FROM products
+ORDER BY code ASC;
+
+
+======================================================================
+БЛОК 4. ЗАДАНИЕ 5 — ГОТОВЫЕ ПРИМЕРЫ ЭНДПОИНТА (ВЫБЕРИ СВОЙ ЯЗЫК)
+======================================================================
+
+--- ВАРИАНТ А: Python (FastAPI + psycopg2) ---
+from fastapi import FastAPI, HTTPException
+import psycopg2
+import os
+
+app = FastAPI()
+
+def get_db_connection():
+    return psycopg2.connect(
+        host=os.getenv("DB_HOST", "localhost"),
+        port=os.getenv("DB_PORT", "5432"),
+        database=os.getenv("DB_NAME", "postgres"),
+        user=os.getenv("DB_USER", "postgres"),
+        password=os.getenv("DB_PASS", "postgres")
+    )
+
+@app.get("/api/products")
+def get_products():
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT code, code || ' — ' || name AS display_name, price::float
+            FROM products
+            ORDER BY code ASC;
+        """)
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        return [
+            {"code": r[0], "display_name": r[1], "price": r[2]}
+            for r in rows
+        ]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# Запуск нормального сервера (порт 8000):
+# uvicorn main:app --port 8000
+# Запуск тестовой конфигурации с ошибкой БД (порт 8001, не останавливая общий PostgreSQL):
+# DB_PORT=5433 uvicorn main:app --port 8001
+
+
+--- ВАРИАНТ Б: Node.js (Express + pg) ---
+const express = require('express');
+const { Pool } = require('pg');
+const app = express();
+
+const pool = new Pool({
+    host: process.env.DB_HOST || 'localhost',
+    port: process.env.DB_PORT || 5432,
+    database: process.env.DB_NAME || 'postgres',
+    user: process.env.DB_USER || 'postgres',
+    password: process.env.DB_PASS || 'postgres',
+});
+
+app.get('/api/products', async (req, res) => {
+    try {
+        const result = await pool.query(`
+            SELECT code, code || ' — ' || name AS display_name, price::float AS price
+            FROM products
+            ORDER BY code ASC
+        `);
+        res.status(200).json(result.rows);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+const PORT = process.env.APP_PORT || 3000;
+app.listen(PORT, () => console.log(`Server running on ${PORT}`));
+
+# Запуск нормального сервера: APP_PORT=3000 node server.js
+# Запуск конфигурации с ошибкой БД: DB_PORT=5433 APP_PORT=3001 node server.js
+
+
+======================================================================
+БЛОК 5. ЗАДАНИЕ 5 — ГОТОВАЯ КОЛЛЕКЦИЯ POSTMAN / THUNDER CLIENT (.JSON)
+======================================================================
+-- Сохрани этот JSON как collection.json и импортируй в Postman или Thunder Client --
+
+{
+  "info": {
+    "name": "Products API Exam Tests",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "GET /api/products - Success 200",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "    pm.response.to.have.status(200);",
+              "});",
+              "const data = pm.response.json();",
+              "pm.test('Array of 3 items', function () {",
+              "    pm.expect(data).to.be.an('array');",
+              "    pm.expect(data.length).to.eql(3);",
+              "});",
+              "pm.test('Types, format and sorting', function () {",
+              "    for (let i = 0; i < data.length; i++) {",
+              "        pm.expect(data[i].code).to.be.a('string');",
+              "        pm.expect(data[i].display_name).to.be.a('string');",
+              "        pm.expect(data[i].price).to.be.a('number');",
+              "        pm.expect(data[i].display_name.startsWith(data[i].code + ' — ')).to.be.true;",
+              "        if (i > 0) {",
+              "            pm.expect(data[i].code >= data[i - 1].code).to.be.true;",
+              "        }",
+              "    }",
+              "});",
+              "pm.test('Check expected codes and prices (ЗАМЕНИ ПОД СВОЙ ВАРИАНТ)', function () {",
+              "    pm.expect(data[0].code).to.eql('P801');",
+              "    pm.expect(data[0].display_name).to.eql('P801 — Подставка для монитора');",
+              "    pm.expect(data[0].price).to.eql(1950);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://localhost:8000/api/products",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8000",
+          "path": ["api", "products"]
+        }
+      }
+    },
+    {
+      "name": "GET /api/products - DB Error 500",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status code is 500 on DB error', function () {",
+              "    pm.response.to.have.status(500);",
+              "});"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "http://localhost:8001/api/products",
+          "protocol": "http",
+          "host": ["localhost"],
+          "port": "8001",
+          "path": ["api", "products"]
+        }
+      }
+    }
+  ]
+}
