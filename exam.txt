@@ -1,0 +1,302 @@
+## ЗАДАНИЕ 1 — ERD Сначала выполни код из Задания 2 
+## ЗАДАНИЕ 2 — создание таблиц
+
+CREATE TABLE customers (
+    id VARCHAR(50) PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    inn VARCHAR(20) NOT NULL,
+    address TEXT NOT NULL,
+    phone VARCHAR(30) NOT NULL
+);
+
+
+CREATE TABLE products (
+    code VARCHAR(50) PRIMARY KEY,
+    name VARCHAR(255) NOT NULL UNIQUE,
+    unit VARCHAR(50) NOT NULL,
+    price NUMERIC(12, 2) NOT NULL CHECK (price >= 0)
+);
+
+CREATE TABLE materials (
+    code VARCHAR(50) PRIMARY KEY,
+    name VARCHAR(255) NOT NULL UNIQUE,
+    unit VARCHAR(50) NOT NULL,
+    price NUMERIC(12, 2) NOT NULL CHECK (price >= 0)
+);
+
+CREATE TABLE operations (
+    code VARCHAR(50) PRIMARY KEY,
+    name VARCHAR(255) NOT NULL UNIQUE,
+    unit VARCHAR(50) NOT NULL,
+    price NUMERIC(12, 2) NOT NULL CHECK (price >= 0)
+);
+
+
+CREATE TABLE specifications (
+    product_code VARCHAR(50) NOT NULL REFERENCES public.products(code),
+    material_code VARCHAR(50) NOT NULL REFERENCES public.materials(code),
+    quantity NUMERIC(12, 3) NOT NULL CHECK (quantity > 0),
+    PRIMARY KEY (product_code, material_code)
+);
+
+CREATE TABLE product_operations (
+    product_code VARCHAR(50) NOT NULL REFERENCES public.products(code),
+    operation_code VARCHAR(50) NOT NULL REFERENCES public.operations(code),
+    quantity NUMERIC(12, 3) NOT NULL CHECK (quantity > 0),
+    PRIMARY KEY (product_code, operation_code)
+);
+
+CREATE TABLE orders (
+    order_number VARCHAR(50) PRIMARY KEY,
+    order_date DATE NOT NULL,
+    customer_id VARCHAR(50) NOT NULL REFERENCES public.customers(id)
+);
+
+
+CREATE TABLE order_items (
+    order_number VARCHAR(50) NOT NULL REFERENCES public.orders(order_number),
+    product_code VARCHAR(50) NOT NULL REFERENCES public.products(code),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    price NUMERIC(12, 2) NOT NULL CHECK (price >= 0),
+    PRIMARY KEY (order_number, product_code)
+);
+
+
+CREATE TABLE production_orders (
+    production_number VARCHAR(50) PRIMARY KEY,
+    production_date DATE NOT NULL,
+    order_number VARCHAR(50) NOT NULL UNIQUE REFERENCES public.orders(order_number)
+);
+
+CREATE TABLE users (
+    login VARCHAR(50) PRIMARY KEY,
+    password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(50) NOT NULL,
+    is_blocked BOOLEAN NOT NULL DEFAULT FALSE,
+    failed_attempts INTEGER NOT NULL DEFAULT 0 CHECK (failed_attempts >= 0)
+);
+
+
+## ЗАДАНИЕ 2 — `ИМПОРТ ИЗ json ` (ЛИБО ЧЕРЕЗ ИМПОРТ_JSON.PY)
+
+
+Импорт и сохранение результата (import_log.txt)
+
+1. В файле settings.py папки students впиши свой пароль от PostgreSQL. 
+2. В терминале VS Code выполни:
+python import_json.py
+3. Скопируй вывод терминала в файл import_log.txt и положи в папку Задание 2 вместе со schema.sql. (Не забудь очистить пароль в settings.py, если прикладываешь его в папку сдачи).
+
+
+INSERT INTO specifications
+SELECT *
+FROM json_populate_recordset(
+null::specifications,
+pg_read_file('/tmp/specifications.json')::json); 
+
+Имена файлов строго такие (импортёр ищет их по имени):
+01_customers.json
+02_products.json
+03_materials.json
+04_operations.json
+05_specifications.json
+06_product_operations.json
+07_orders.json
+08_order_items.json
+09_production_orders.json
+10_users.json
+
+## ЗАДАНИЕ 3 - РАСЧЕТ СТОИМОСТИ ( PGADMIN ) 
+
+WITH mat AS (
+    SELECT s.product_code, SUM(s.quantity * m.price) AS unit_cost
+    FROM specifications s JOIN materials m ON m.code = s.material_code
+    GROUP BY s.product_code
+),
+ops AS (
+    SELECT po.product_code, SUM(po.quantity * o.price) AS unit_cost
+    FROM product_operations po JOIN operations o ON o.code = po.operation_code
+    GROUP BY po.product_code
+),
+items AS (
+    SELECT oi.order_number,
+           oi.quantity * oi.price AS sale_sum,
+           oi.quantity * (COALESCE(mat.unit_cost,0) + COALESCE(ops.unit_cost,0)) AS prod_sum
+    FROM order_items oi
+    LEFT JOIN mat ON mat.product_code = oi.product_code
+    LEFT JOIN ops ON ops.product_code = oi.product_code
+)
+SELECT o.order_number, o.order_date, c.name AS customer_name,
+       ROUND(SUM(items.sale_sum), 2) AS sale_total,
+       ROUND(SUM(items.prod_sum), 2) AS production_total
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+JOIN items ON items.order_number = o.order_number
+GROUP BY o.order_number, o.order_date, c.name
+ORDER BY o.order_number;
+
+
+
+ИЛИ 
+
+
+WITH mat_cost AS (
+    SELECT 
+        s.product_code,
+        SUM(s.quantity * m.price) AS mat_price
+    FROM public.specifications s
+    JOIN public.materials m ON m.code = s.material_code
+    GROUP BY s.product_code
+),
+op_cost AS (
+    SELECT 
+        po.product_code,
+        SUM(po.quantity * o.price) AS op_price
+    FROM public.product_operations po
+    JOIN public.operations o ON o.code = po.operation_code
+    GROUP BY po.product_code
+)
+SELECT 
+    ord.order_number AS "Номер заказа",
+    ord.order_date AS "Дата",
+    c.name AS "Заказчик",
+    ROUND(SUM(oi.quantity * oi.price), 2) AS "Сумма продажи",
+    ROUND(SUM(oi.quantity * (COALESCE(mc.mat_price, 0) + COALESCE(oc.op_price, 0))), 2) AS "Производственная стоимость"
+FROM public.orders ord
+JOIN public.customers c ON c.id = ord.customer_id
+JOIN public.order_items oi ON oi.order_number = ord.order_number
+LEFT JOIN mat_cost mc ON mc.product_code = oi.product_code
+LEFT JOIN op_cost oc ON oc.product_code = oi.product_code
+GROUP BY ord.order_number, ord.order_date, c.name
+ORDER BY ord.order_number;
+
+## ЗАДАНИЕ 4 - ПРИЛОЖЕНИЕ (MAIN.py)
+## ЗАДАНИЕ 5 - АПИ ТЕСТЫ И ГЕТ (python app.py) 
+
+from flask import Flask, jsonify
+import psycopg2
+from tol import CFG
+
+app = Flask(__name__)
+app.json.ensure_ascii = False
+
+QUERY = "SELECT code, name, price FROM public.products ORDER BY code"
+
+@app.route("/api/products", methods=["GET"])
+def api_products():
+    try:
+        with psycopg2.connect(**CFG) as conn:
+            with conn.cursor() as cursor:
+                cursor.execute(QUERY)
+                rows = cursor.fetchall()
+        result = [
+            {
+                "code": row[0],
+                "display_name": f"{row[0]} — {row[1]}",
+                "price": float(row[2]),
+            }
+            for row in rows
+        ]
+        return jsonify(result), 200
+
+    except psycopg2.Error:
+        return jsonify({"error": "База данных недоступна"}), 500
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
+
+
+!!!!! CFG из tol.py выглядит так: 
+CFG = {
+    "host": "localhost",
+    "port": 5432,
+    "dbname": "training_textile",
+    "user": "postgres",
+    "password": "postgres",
+    "client_encoding": "UTF8" --по выбору
+}
+
+То всё заработает. Запуск: python app.py
+                   https/127.0.0.1:5000/api/products
+
+
+## ЗАДАНИЕ 6 - ДОКУМЕНТАЦИЯ 
+# Документация REST API — Мастерская «Нить»
+
+## 1. Назначение и запуск сервиса
+Сервис предоставляет доступ к каталогу готовой продукции из базы данных PostgreSQL (`training_textile`, таблица `public.products`).
+
+### Установка зависимостей
+
+'pip install flask psycopg2-binary'
+
+### Запуск в штатном режиме
+Перед запуском укажите актуальные параметры подключения к PostgreSQL в файле `settings.py`.
+'python api.py'
+
+По умолчанию сервис запускается по адресу: `https/127.0.0.1:5000/api/products'.
+
+## 2. Описание метода API
+
+* **URL:** `/api/products`
+* **Метод:** `GET`
+* **Параметры запроса:** отсутствуют. Записи возвращаются отсортированными по возрастанию поля `code`.
+
+### Поля объекта ответа
+
+| Поле | Тип | Описание |
+| :--- | :--- | :--- |
+| `code` | `string` | Уникальный код изделия |
+| `display_name` | `string` | Строка формата `<code > — <name>` (с длинным тире) |
+| `price` | `number` | Текущая цена продажи изделия в рублях |
+
+---
+
+## 3. Примеры ответов
+
+### Успешный ответ (`HTTP 200 OK`, `Content-Type: application/json`)
+```json
+[
+  {
+    "code": "P201",
+    "display_name": "P201 — Сумка шопер",
+    "price": 390
+  },
+  {
+    "code": "P202",
+    "display_name": "P202 — Фартук",
+    "price": 690
+  },
+  {
+    "code": "P203",
+    "display_name": "P203 — Чехол для подушки",
+    "price": 490
+  }
+]
+```
+
+### Ошибка подключения к БД (`HTTP 500 Internal Server Error`, `Content-Type: application/json`)
+```json
+{
+  "error": "База данных недоступна"
+}
+```
+
+---
+
+## 4. Запуск автотестов
+
+1. В первом терминале запустите основной экземпляр сервиса (порт `5432`):
+   python api.py
+
+2. Во втором терминале запустите тестовый экземпляр с заведомо неверным портом БД (`5999`) на порту API `5001` (без остановки основного сервера PostgreSQL):
+  
+3. В третьем терминале выполните скрипт проверки:
+   python test_api.py
+
+
+
+
+
+                     
